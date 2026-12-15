@@ -80,51 +80,93 @@ def transcribe_audio(filename="temp_query.wav"):
         print(f"Transcription Error: {e}")
         return ""
 
-def query_ollama(prompt_text, model_name="llama3.2"):
+import json
+
+def stream_query_ollama(prompt_text, model_name="llama3.2"):
     """
-    Sends a query prompt to local Ollama server running Llama-3.2.
+    Streams response tokens from local Ollama server in real-time.
+    Yields string tokens one by one as generated.
     """
     payload = {
         "model": model_name,
         "prompt": prompt_text,
-        "stream": False
+        "stream": True
     }
     
     try:
-        response = requests.post(OLLAMA_URL, json=payload, timeout=20)
+        response = requests.post(OLLAMA_URL, json=payload, stream=True, timeout=120)
         if response.status_code == 200:
-            return response.json().get('response', '').strip()
+            for line in response.iter_lines():
+                if line:
+                    chunk = json.loads(line.decode('utf-8'))
+                    token = chunk.get('response', '')
+                    yield token
+                    if chunk.get('done', False):
+                        break
         else:
-            return f"Error connecting to Ollama: Code {response.status_code}"
+            yield f"Error connecting to Ollama: Code {response.status_code}"
     except requests.exceptions.ConnectionError:
-        return "Error: Cannot connect to Ollama. Please make sure the Ollama application is running (`ollama run llama3.2`)."
+        yield "Error: Cannot connect to Ollama. Make sure Ollama is running (`ollama serve`)."
     except Exception as e:
-        return f"Error communicating with Ollama: {str(e)}"
+        yield f"Error communicating with Ollama: {str(e)}"
 
-def format_jarvis_prompt(question, emotion, context=None):
+def query_ollama(prompt_text, model_name="llama3.2"):
     """
-    Constructs the custom prompt for Llama-3.2 incorporating context and emotion.
+    Sends a query prompt to local Ollama server running Llama-3.2 (synchronous).
     """
-    prompt = f"""You are Jarvis, an advanced, highly intelligent AI companion. The user is asking you a question.
-The user is currently feeling: {emotion}.
+    tokens = []
+    for token in stream_query_ollama(prompt_text, model_name):
+        tokens.append(token)
+    return "".join(tokens).strip()
 
-User's Question: "{question}"
-"""
+def format_jarvis_prompt(question, emotion, context=None, chat_history=None):
+    """
+    Constructs an intelligent multimodal prompt for Llama-3.2 incorporating:
+    - Current User Question
+    - Real-Time Detected Emotion
+    - PDF Document Context (RAG)
+    - Multi-Turn Conversational Memory (Past turns)
+    """
+    prompt = "You are Jarvis, an advanced, highly intelligent multimodal AI companion inspired by sci-fi.\n"
+    prompt += f"System State: User's detected emotional state is '{emotion}'.\n\n"
+    
+    # 1. Multi-turn Conversational Memory
+    if chat_history and len(chat_history) > 0:
+        prompt += "Recent Conversation History:\n"
+        # Include up to the last 4 messages for context
+        recent_history = chat_history[-4:]
+        for msg in recent_history:
+            role = "User" if msg["role"] == "user" else "Jarvis"
+            prompt += f"{role}: {msg['text']}\n"
+        prompt += "\n"
+        
+    # 2. PDF Document Context (RAG)
     if context:
-        prompt += f"""
-Here is the relevant context retrieved from their uploaded PDF document to answer the question:
+        prompt += f"""Retrieved Knowledge Context from Uploaded Document:
 ---
 {context}
 ---
 Instructions:
-1. Rely primarily on the provided PDF context to answer the user.
-2. Keep your answer brief, direct, and conversational (2 to 3 sentences maximum), suitable for voice playback.
-3. Dynamically adjust your tone of voice to match, comfort, or respond to the user's emotion ({emotion}).
-"""
+1. Prioritize and ground your answer in the provided document context.
+2. If the context does not contain the answer, answer from your knowledge base while mentioning that the document doesn't specify.
+3. Keep your response concise, insightful, and natural (2 to 4 sentences), perfectly tuned for vocal delivery.
+4. Adapt your tone empathetically to the user's emotion ({emotion}):
+   - If Sad/Fear: Be encouraging, supportive, and reassuring.
+   - If Angry: Be calm, concise, and respectful.
+   - If Happy/Surprise: Be enthusiastic, energetic, and engaging.
+   - If Neutral: Be sharp, objective, and intellectually poised.
+
+User's Question: "{question}"
+Jarvis:"""
     else:
-        prompt += f"""
-Instructions:
-1. Provide a brief, clever, and helpful response (2 to 3 sentences maximum), suitable for voice playback.
-2. Dynamically adjust your tone of voice to match, comfort, or respond to the user's emotion ({emotion}).
-"""
+        prompt += f"""Instructions:
+1. Provide a clever, helpful, and articulate answer (2 to 3 sentences), ideal for voice playback.
+2. Adapt your tone empathetically to the user's emotion ({emotion}):
+   - If Sad/Fear: Be warm, encouraging, and supportive.
+   - If Angry: Be calm, polite, and direct.
+   - If Happy/Surprise: Be bright, enthusiastic, and conversational.
+   - If Neutral: Be crisp, clear, and professional.
+
+User's Question: "{question}"
+Jarvis:"""
     return prompt

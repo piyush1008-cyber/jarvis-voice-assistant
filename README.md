@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/piyush1008-cyber/jarvis-voice-assistant/actions/workflows/ci.yml"><img src="https://github.com/piyush1008-cyber/jarvis-voice-assistant/actions/workflows/ci.yml/badge.svg" alt="CI Test Suite" /></a>
   <a href="#"><img src="https://img.shields.io/badge/Status-Production%20Ready-10b981?style=for-the-badge" alt="Status" /></a>
   <a href="#"><img src="https://img.shields.io/badge/Privacy-100%25%20Offline-7c3aed?style=for-the-badge&logo=shield&logoColor=white" alt="Privacy" /></a>
   <a href="#"><img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="License" /></a>

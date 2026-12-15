@@ -12,22 +12,14 @@ class LocalRAGEngine:
     def __init__(self):
         self.chunks = []
         self.embeddings = None
-        self.model = None # Loaded lazily to prevent UI freezing on startup
-
-    def load_model(self):
-        """
-        Loads the SentenceTransformer model lazily if not already loaded.
-        """
-        if self.model is None and EMBEDDINGS_AVAILABLE:
+        self.model = None
+        if EMBEDDINGS_AVAILABLE:
             try:
                 # Load a lightweight, high-performance model (~80MB, fast on CPU)
-                # It automatically downloads on first call and caches locally
+                # It automatically downloads on first run and caches locally
                 self.model = SentenceTransformer('all-MiniLM-L6-v2')
-                return True
             except Exception as e:
                 print(f"Error loading SentenceTransformer model: {e}")
-                return False
-        return self.model is not None
 
     def process_pdf(self, pdf_file_path_or_stream):
         """
@@ -37,11 +29,6 @@ class LocalRAGEngine:
         self.chunks = []
         self.embeddings = None
         
-        # Ensure model is loaded before processing
-        if not self.load_model():
-            print("SentenceTransformer model is not loaded. Cannot index PDF.")
-            return False
-            
         full_text = ""
         try:
             reader = pypdf.PdfReader(pdf_file_path_or_stream)
@@ -57,30 +44,56 @@ class LocalRAGEngine:
             print("PDF extracted text is empty.")
             return False
 
-        # Normalize whitespace (replace multiple spaces/newlines with a single space)
-        normalized_text = re.sub(r'\s+', ' ', full_text)
+        # Clean extracted text while preserving sentence & paragraph flow
+        clean_text = re.sub(r'[ \t]+', ' ', full_text)
+        clean_text = re.sub(r'\n{3,}', '\n\n', clean_text).strip()
 
-        # Chunk text (~500 characters per chunk, with 100 character overlap)
-        chunk_size = 500
-        overlap = 100
+        # Semantic Sentence-Aware Chunking:
+        # Split text by paragraph or sentence boundaries instead of arbitrary character cuts
+        raw_sentences = re.split(r'(?<=[.!?\n])\s+', clean_text)
         
-        i = 0
-        while i < len(normalized_text):
-            chunk = normalized_text[i : i + chunk_size]
-            if len(chunk.strip()) > 30: # Only store meaningful chunks
-                self.chunks.append(chunk.strip())
-            i += (chunk_size - overlap)
+        target_chunk_size = 500
+        overlap_sentences = 1
+        
+        current_chunk = []
+        current_len = 0
+        
+        for sentence in raw_sentences:
+            s_clean = sentence.strip()
+            if not s_clean:
+                continue
+                
+            current_chunk.append(s_clean)
+            current_len += len(s_clean) + 1
+            
+            if current_len >= target_chunk_size:
+                chunk_str = " ".join(current_chunk)
+                if len(chunk_str) > 40:
+                    self.chunks.append(chunk_str)
+                # Keep the last sentence for semantic overlap into the next chunk
+                current_chunk = current_chunk[-overlap_sentences:] if len(current_chunk) > overlap_sentences else []
+                current_len = sum(len(s) + 1 for s in current_chunk)
+                
+        # Append remaining sentences
+        if current_chunk:
+            remaining_str = " ".join(current_chunk)
+            if len(remaining_str) > 40:
+                self.chunks.append(remaining_str)
 
         if not self.chunks:
             return False
 
         # Generate local vector embeddings
-        try:
-            # Convert list of text chunks to numpy array of vectors
-            self.embeddings = self.model.encode(self.chunks, convert_to_numpy=True)
-            return True
-        except Exception as e:
-            print(f"Error computing embeddings: {e}")
+        if self.model:
+            try:
+                # Convert list of text chunks to numpy array of vectors
+                self.embeddings = self.model.encode(self.chunks, convert_to_numpy=True)
+                return True
+            except Exception as e:
+                print(f"Error computing embeddings: {e}")
+                return False
+        else:
+            print("SentenceTransformer model is not loaded. Cannot index PDF.")
             return False
 
     def search(self, query, top_k=3):
@@ -89,11 +102,7 @@ class LocalRAGEngine:
         Returns:
             list of dicts containing 'text' and 'score' of matching chunks.
         """
-        # Ensure model is loaded before searching
-        if not self.load_model():
-            return []
-            
-        if not self.chunks or self.embeddings is None:
+        if not self.chunks or self.embeddings is None or not self.model:
             return []
 
         try:
